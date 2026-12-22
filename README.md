@@ -1,5 +1,7 @@
 # musicxml-lint
 
+![Five quarter notes in a 4/4 bar, the fifth in red, above the linter's error: voice 1 reaches 5 beats in a bar of 4](assets/card.png)
+
 A linter for MusicXML. It checks a file against the official MusicXML 4.0 schema, and then against the
 musical rules a schema cannot express: whether each voice fits its bar, whether notes in a voice overlap,
 whether ties, slurs, beams and sung words that begin also end.

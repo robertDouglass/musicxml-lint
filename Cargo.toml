@@ -6,6 +6,7 @@ rust-version = "1.88"
 description = "A linter for MusicXML: the official schema, plus the musical rules a schema cannot express"
 readme = "README.md"
 license = "MIT"
+exclude = ["assets"]
 repository = "https://github.com/robertDouglass/musicxml-lint"
 keywords = ["musicxml", "music", "linter", "validator", "notation"]
 categories = ["command-line-utilities", "multimedia::audio"]
