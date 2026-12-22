@@ -1,0 +1,75 @@
+# musicxml-lint
+
+A linter for MusicXML. It checks a file against the official MusicXML 4.0 schema, and then against the
+musical rules a schema cannot express: whether each voice fits its bar, whether notes in a voice overlap,
+whether ties, slurs, beams and sung words that begin also end.
+
+```
+$ musicxml-lint score.mxl
+score.mxl:1744: error: part P2, bar 8: voice 1 reaches 5 beats in a bar of 4 [bar-overfull]
+score.mxl: 1 errors, 0 warnings
+```
+
+It is one program with nothing to install beside it. It reads `.musicxml`, `.xml` and `.mxl`, partwise and
+timewise, never changes a file and never uses the network.
+
+## Why a schema is not enough
+
+A MusicXML bar is a list of notes with lengths. After one voice, `<backup>` moves back in time and the next
+voice is written. Where a note falls in the bar is never stated; it follows from adding up everything before
+it. The schema language cannot do that sum, so a file can be valid and still have five beats in a bar of four.
+
+## Use
+
+```
+cargo build --release
+target/release/musicxml-lint FILE_OR_FOLDER...
+```
+
+| Option | |
+|---|---|
+| `--json` | One JSON object per file, one per line. |
+| `--all` | Print every finding. Otherwise the first 10 of each rule in a file; `--json` always has all. |
+| `--errors-only` | Leave warnings out. |
+| `--strict` | Warnings also give exit code 1. |
+| `--ignore RULE` | Leave a rule out. May be repeated. |
+| `--rules` | List the rules. |
+
+Exit code 0: no errors. 1: errors. 2: a file could not be read.
+
+As a Rust library: `musicxml_lint::check(&bytes)` returns the findings.
+
+## Errors and warnings
+
+An **error** is a file that breaks the format or contradicts itself. A **warning** is legal and probably a
+mistake. `--rules` prints the full list with a line on each.
+
+Bar lengths are where a naive check goes wrong, so these are not reported:
+
+- a pickup, the last bar, a bar marked `implicit`, and a short bar beside a repeat or double bar
+- one bar written as two
+- free time (`senza-misura`) and bars marked `non-controlling`
+- silence written as `<forward>`, and cue notes, which take time and belong to no voice
+- overlap between notes that have no voice number
+- a tuplet that `<divisions>` is too coarse to hold exactly
+
+Where every voice of a bar agrees on a length longer than the time signature, the time signature is reported
+(`meter-mismatch`, a warning) and not the voices.
+
+## What it does not do
+
+It does not know what was printed. A file can pass with wrong notes. It does not repair files.
+
+## Schema
+
+`schema/` holds the W3C's MusicXML 4.0 XSD files, unchanged. Their copyright and licence notice is at the top
+of `musicxml.xsd`.
+
+## Related work
+
+- The W3C Music Notation Community Group collects semantic rules as
+  [Schematron tests](https://github.com/w3c-cg/musicxml/tree/gh-pages/tests). The cases that made a
+  measure-length rule hard there ([#668](https://github.com/w3c-cg/musicxml/pull/668)) are tests here.
+- L. Géré, N. Audebert, F. Jacquemard,
+  [Detecting Notational Errors in Digital Music Scores](https://arxiv.org/abs/2510.02746), TENOR 2025.
+- [musicxml-io](https://github.com/tan-z-tan/musicxml-io), a TypeScript library with a validator.
