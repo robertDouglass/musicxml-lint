@@ -76,6 +76,14 @@ fn accidental(name: &str) -> Option<f64> {
     })
 }
 
+/// Notes with no voice are one line only where nothing says otherwise: they are kept apart by staff.
+fn voice_of(el: Node) -> String {
+    match text(el, "voice").filter(|v| !v.is_empty()) {
+        Some(v) => v.to_owned(),
+        None => format!("(none, staff {})", text(el, "staff").unwrap_or("1")),
+    }
+}
+
 type Bars<'a, 'i> = Vec<Node<'a, 'i>>;
 
 /// Each part's id and bars, from a partwise or a timewise score.
@@ -103,6 +111,7 @@ struct Sound {
     end: f64,
     staff: String,
     line: u32,
+    rest: bool,
 }
 
 /// A voice that ends after its bar does.
@@ -133,12 +142,23 @@ pub struct Bar {
     pub slack: f64,
     /// How far each voice with notes or rests of its own reaches.
     pub ends: Vec<f64>,
+    /// Something other than a rest sounds here.
+    pub sounds: bool,
+    /// Voices whose last note is held into the next bar, the file having stepped back to this one's end.
+    held: HashSet<String>,
+    /// The file ends the bar by going back, to a point after its start: that point, not the longest voice, is its end.
+    pub wound_back: bool,
     pub over: Vec<Over>,
     /// No voice fills the bar and nothing excuses it.
     pub short: bool,
 }
 
 impl Bar {
+    /// How long the part lasts here, by its notes and rests.
+    pub fn lasts(&self) -> f64 {
+        self.ends.iter().copied().fold(0.0, f64::max)
+    }
+
     pub fn length(&self, staff: &str) -> Option<f64> {
         self.lengths.get(staff).or(self.lengths.get("")).copied().flatten()
     }
@@ -163,8 +183,32 @@ struct Open {
     note: String,
 }
 
+/// One end of a tie: the time where its two notes should meet.
 struct Tie {
-    end: f64,
+    /// Where the note begins.
+    from: f64,
+    at: f64,
+    slack: f64,
+    /// Counts the notes of the part, so that a note is never its own partner.
+    note: usize,
+    open: Open,
+}
+
+/// The starts and stops written on one pitch.
+#[derive(Default)]
+struct Ties {
+    starts: Vec<Tie>,
+    stops: Vec<Tie>,
+}
+
+/// The syllables one note carries in one verse.
+struct Sung {
+    at: f64,
+    voice: String,
+    verse: String,
+    first: String,
+    last: String,
+    word: String,
     open: Open,
 }
 
@@ -183,13 +227,17 @@ struct Walk<'o> {
     staff_told: bool,
     /// Start of the current bar from the start of the part.
     clock: f64,
-    ties: HashMap<i32, Vec<Tie>>,
+    notes: usize,
+    ties: BTreeMap<i32, Ties>,
     slurs: HashMap<String, Open>,
-    /// Slur stops written before their start in the same bar: a slur can lead into an earlier-written voice.
-    early_slurs: Vec<(String, Open)>,
+    /// Slur stops written before their start in the same bar, with their time: a slur can lead into an
+    /// earlier-written voice.
+    early_slurs: Vec<(String, f64, Open)>,
     tuplets: HashMap<(String, String), Open>,
     beams: HashMap<(String, bool, String), Open>,
     syllables: HashMap<(String, String), Open>,
+    /// The words of the current bar, which are matched in the order they are sung.
+    sung: Vec<Sung>,
     wedges: HashMap<String, Open>,
     early_wedges: Vec<(String, Open)>,
 }
@@ -205,12 +253,14 @@ impl Part {
             staves: 1,
             staff_told: false,
             clock: 0.0,
-            ties: HashMap::new(),
+            notes: 0,
+            ties: BTreeMap::new(),
             slurs: HashMap::new(),
             early_slurs: Vec::new(),
             tuplets: HashMap::new(),
             beams: HashMap::new(),
             syllables: HashMap::new(),
+            sung: Vec::new(),
             wedges: HashMap::new(),
             early_wedges: Vec::new(),
         };
@@ -279,7 +329,11 @@ impl Walk<'_> {
         });
         let mut cursor = 0.0f64;
         let mut chord_of: Option<(f64, f64)> = None;
+        let mut latest: Option<(String, f64)> = None;
         for el in m.children().filter(Node::is_element) {
+            if matches!(el.tag_name().name(), "note" | "forward") {
+                self.now().wound_back = false;
+            }
             match el.tag_name().name() {
                 "note" => {
                     let grace = child(el, "grace").is_some();
@@ -302,6 +356,9 @@ impl Walk<'_> {
                     } else {
                         chord_of = Some((cursor, length));
                         self.note(el, cursor, length, grace, false);
+                        if length > 0.0 {
+                            latest = Some((voice_of(el), cursor));
+                        }
                         cursor += length;
                     }
                 }
@@ -312,8 +369,17 @@ impl Walk<'_> {
                     chord_of = None;
                 }
                 "backup" => {
+                    let from = cursor;
                     cursor -= self.duration(el);
                     chord_of = None;
+                    if let Some((voice, start)) = latest.take() {
+                        // a note begun in the bar runs on, and the file goes back to exactly the bar's end
+                        let bar = self.now();
+                        let end = bar.length("").filter(|w| (cursor - w).abs() <= bar.slack && from - w > bar.slack);
+                        if end.is_some_and(|w| w - start > bar.slack) {
+                            bar.held.insert(voice);
+                        }
+                    }
                     if cursor < 0.0 {
                         if -cursor > self.now().slack {
                             let said = format!("<backup> goes {} beats past the start of the bar", show(-cursor));
@@ -321,6 +387,7 @@ impl Walk<'_> {
                         }
                         cursor = 0.0;
                     }
+                    self.now().wound_back = cursor > EPS;
                 }
                 "attributes" => self.attributes(el, cursor),
                 "barline" => self.barline(el),
@@ -331,7 +398,8 @@ impl Walk<'_> {
             bar.reach = bar.reach.max(cursor);
         }
         self.arithmetic();
-        for (_, o) in std::mem::take(&mut self.early_slurs) {
+        self.words();
+        for (_, _, o) in std::mem::take(&mut self.early_slurs) {
             self.say_open(Rule::SlurUnmatched, &o, "a slur stops, and none was open");
         }
         for (_, o) in std::mem::take(&mut self.early_wedges) {
@@ -404,8 +472,9 @@ impl Walk<'_> {
         let line = self.lines.of(el);
         let written = text(el, "voice").filter(|v| !v.is_empty());
         let staff = text(el, "staff").unwrap_or("1");
-        // Notes with no voice are one line only where nothing says otherwise: they are kept apart by staff.
-        let voice = written.map_or_else(|| format!("(none, staff {staff})"), str::to_owned);
+        let voice = voice_of(el);
+        let rest = child(el, "rest").is_some();
+        self.notes += 1;
         if !self.staff_told && number(Some(staff)).is_some_and(|n| n as usize > self.staves) {
             self.staff_told = true;
             let said = format!("a note is on staff {staff}, and the part declares {}", self.staves);
@@ -423,17 +492,18 @@ impl Walk<'_> {
                 // a cue shows another part's music: it takes up time and is nobody's to sing or play
                 bar.forwards.push((start, start + length));
             } else if !member && length > 0.0 {
-                bar.voices.entry(voice.clone()).or_default().push(Sound { start, end: start + length, staff: staff.to_owned(), line });
+                bar.sounds |= !rest;
+                bar.voices.entry(voice.clone()).or_default().push(Sound { start, end: start + length, staff: staff.to_owned(), line, rest });
             }
             self.written_length(el, length, ratio, written);
         }
-        self.pitch(el, start, length, grace, written);
+        self.pitch(el, start, length, written);
         for notations in children(el, "notations") {
-            self.spans(notations, &voice, member);
+            self.spans(notations, start, &voice, member);
         }
         if !member {
             self.beaming(el, &voice, grace);
-            self.words(el, &voice);
+            self.lyrics(el, start, &voice);
         }
     }
 
@@ -461,7 +531,7 @@ impl Walk<'_> {
         }
     }
 
-    fn pitch(&mut self, el: Node, start: f64, length: f64, grace: bool, voice: Option<&str>) {
+    fn pitch(&mut self, el: Node, start: f64, length: f64, voice: Option<&str>) {
         let line = self.lines.of(el);
         let ties: HashSet<&str> = children(el, "tie").filter_map(|t| t.attribute("type")).collect();
         if child(el, "rest").is_some() {
@@ -481,47 +551,86 @@ impl Walk<'_> {
         }
         let base = match step { "C" => 0, "D" => 2, "E" => 4, "F" => 5, "G" => 7, "A" => 9, "B" => 11, _ => return };
         let Some(octave_number) = number(Some(octave)) else { return };
-        if grace || ties.is_empty() {
+        if ties.is_empty() {
             return;
         }
         // half semitones, so that quarter tones stay apart; enharmonic spellings of a tie are the same key
         let key = 2 * (base + 12 * octave_number as i32) + (alter * 2.0).round() as i32;
-        let at = self.clock + start;
+        let (at, slack, note) = (self.clock + start, self.now().slack, self.notes);
+        let open = self.open(el, voice, &format!("{step}{octave}"));
+        let here = self.ties.entry(key).or_default();
         if ties.contains("stop") {
-            let waiting = self.ties.entry(key).or_default();
-            let near = (0..waiting.len()).min_by(|&a, &b| (waiting[a].end - at).abs().total_cmp(&(waiting[b].end - at).abs()));
-            let bars = &self.part.bars;
-            // at the start of a repeat or an ending the tie comes from a bar that is not the one before
-            let seam = bars[bars.len() - 1].opens || bars.len() > 1 && bars[bars.len() - 2].closes;
-            match near {
-                Some(i) => {
-                    waiting.remove(i);
-                }
-                None if !seam => {
-                    self.say(Rule::TieUnmatched, line, voice, format!("a tie stops on {step}{octave}, and none started there"));
-                }
-                None => {}
-            }
+            here.stops.push(Tie { from: at, at, slack, note, open: open.clone() });
         }
         if ties.contains("start") {
-            let open = self.open(el, voice, &format!("{step}{octave}"));
-            self.ties.entry(key).or_default().push(Tie { end: at + length, open });
+            here.starts.push(Tie { from: at, at: at + length, slack, note, open });
         }
     }
 
-    fn spans(&mut self, notations: Node, voice: &str, member: bool) {
+    /// A tie joins two notes of one pitch where the first ends and the second begins, in whatever voices they
+    /// are written and in whatever order. What meets nowhere may still have a partner in the same bar or the next.
+    fn match_ties(&mut self) {
+        for (_, Ties { starts, stops }) in std::mem::take(&mut self.ties) {
+            let meet = |a: &Tie, b: &Tie| a.note != b.note && (a.at - b.at).abs() <= a.slack + b.slack + 1e-3;
+            // both lists are nearly in order of time; a window around each keeps long scores quick
+            let alone = |xs: &[Tie], others: &[Tie]| -> Vec<usize> {
+                let mut order: Vec<&Tie> = others.iter().collect();
+                order.sort_by(|a, b| a.at.total_cmp(&b.at));
+                let widest = others.iter().map(|t| t.slack).fold(0.0, f64::max);
+                (0..xs.len())
+                    .filter(|&i| {
+                        let x = &xs[i];
+                        let reach = x.slack + widest + 1e-3;
+                        let from = order.partition_point(|t| t.at < x.at - reach);
+                        !order[from..].iter().take_while(|t| t.at <= x.at + reach).any(|t| meet(x, t))
+                    })
+                    .collect()
+            };
+            let mut open = alone(&starts, &stops);
+            for i in alone(&stops, &starts) {
+                let stop = &stops[i];
+                let near = open
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &j)| {
+                        let start = &starts[j];
+                        start.note != stop.note && start.from <= stop.at + EPS && start.open.bar.abs_diff(stop.open.bar) <= 1
+                    })
+                    .min_by(|a, b| (starts[*a.1].at - stop.at).abs().total_cmp(&(starts[*b.1].at - stop.at).abs()))
+                    .map(|(k, _)| k);
+                // at the start of a repeat or an ending the tie comes from a bar that is not the one before
+                let (bars, k) = (&self.part.bars, stop.open.bar);
+                let seam = bars[k].opens || k > 0 && bars[k - 1].closes;
+                if let Some(k) = near {
+                    open.remove(k);
+                } else if !seam {
+                    let said = format!("a tie stops on {}, and none started there", stop.open.note);
+                    self.say_open(Rule::TieUnmatched, &stop.open, said);
+                }
+            }
+            for j in open {
+                let said = format!("a tie starts on {}, and nothing there stops it", starts[j].open.note);
+                self.say_open(Rule::TieUnmatched, &starts[j].open, said);
+            }
+        }
+    }
+
+    fn spans(&mut self, notations: Node, at: f64, voice: &str, member: bool) {
         for s in children(notations, "slur") {
             let key = s.attribute("number").unwrap_or("1").to_owned();
             let open = self.open(s, Some(voice), "");
             match s.attribute("type") {
                 Some("start") => {
-                    if let Some(i) = self.early_slurs.iter().position(|(k, _)| *k == key) {
+                    if let Some(i) = self.early_slurs.iter().position(|(k, stop, o)| {
+                        // at the same time it is a slur only between two voices
+                        *k == key && (at < stop - EPS || at <= stop + EPS && o.voice.as_deref() != Some(voice))
+                    }) {
                         self.early_slurs.remove(i);
                     } else if let Some(old) = self.slurs.insert(key, open) {
                         self.say_open(Rule::SlurUnmatched, &old, "a slur starts and never stops");
                     }
                 }
-                Some("stop") if self.slurs.remove(&key).is_none() => self.early_slurs.push((key, open)),
+                Some("stop") if self.slurs.remove(&key).is_none() => self.early_slurs.push((key, at, open)),
                 _ => {}
             }
         }
@@ -565,26 +674,55 @@ impl Walk<'_> {
         }
     }
 
-    fn words(&mut self, el: Node, voice: &str) {
+    fn lyrics(&mut self, el: Node, start: f64, voice: &str) {
         for ly in children(el, "lyric") {
-            let Some(word) = text(ly, "text").filter(|t| !t.is_empty()) else { continue };
-            // several syllables on one note: the first and the last count
-            let mut kinds = children(ly, "syllabic").filter_map(|s| s.text().map(str::trim));
-            let first = kinds.next().unwrap_or("single");
-            let last = kinds.last().unwrap_or(first);
-            let line = ly.attribute("number").or(ly.attribute("name")).unwrap_or("1");
-            let key = (voice.to_owned(), line.to_owned());
-            let open = self.open(ly, Some(voice), word);
+            // Several syllables can share a note, each <text> after its own <syllabic>; the first and the last
+            // count, and a blank one is only spacing.
+            let (mut kind, mut syllables) = (None, Vec::new());
+            for c in ly.children().filter(Node::is_element) {
+                let said = c.text().unwrap_or("").trim();
+                match c.tag_name().name() {
+                    "syllabic" => kind = Some(said),
+                    "text" => {
+                        let kind = kind.take();
+                        if !said.is_empty() {
+                            syllables.push((kind, said));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let (Some(first), Some(last)) = (syllables.first(), syllables.last()) else { continue };
+            let kinds = || syllables.iter().filter_map(|s| s.0);
+            let sung = Sung {
+                at: start,
+                voice: voice.to_owned(),
+                verse: ly.attribute("number").or(ly.attribute("name")).unwrap_or("1").to_owned(),
+                first: kinds().next().unwrap_or("single").to_owned(),
+                last: kinds().next_back().unwrap_or("single").to_owned(),
+                word: first.1.to_owned(),
+                open: self.open(ly, Some(voice), last.1),
+            };
+            self.sung.push(sung);
+        }
+    }
+
+    /// The words of the bar just read. A word may begin in one voice and go on in another: a line of music
+    /// changes voice, and many programs number voices only in bars that have several.
+    fn words(&mut self) {
+        let mut sung = std::mem::take(&mut self.sung);
+        sung.sort_by(|a, b| a.at.total_cmp(&b.at));
+        for s in sung {
+            let goes_on = matches!(s.first.as_str(), "middle" | "end");
+            let key = (s.voice, s.verse);
             let before = self.syllables.remove(&key).or_else(|| {
-                // Many programs number voices only in bars that have several, so a word may begin in
-                // voice 2 and go on in a bar with no numbers, or the other way round.
-                let bare = |v: &str| v.starts_with('(');
-                let near = self.syllables.keys().filter(|(v, l)| *l == key.1 && (bare(v) || bare(voice))).min().cloned();
-                near.filter(|_| matches!(first, "middle" | "end")).and_then(|k| self.syllables.remove(&k))
+                let latest = self.syllables.iter().filter(|((_, verse), _)| goes_on && *verse == key.1);
+                let k = latest.max_by_key(|(k, o)| (o.bar, o.line, *k)).map(|(k, _)| k.clone())?;
+                self.syllables.remove(&k)
             });
-            match (before, matches!(first, "middle" | "end")) {
+            match (before, goes_on) {
                 (None, true) => {
-                    self.say_open(Rule::SyllableUnmatched, &open, format!("“{word}” continues a word that was not begun"));
+                    self.say_open(Rule::SyllableUnmatched, &s.open, format!("“{}” continues a word that was not begun", s.word));
                 }
                 (Some(old), false) => {
                     let said = format!("“{}-” begins a word that is not ended", old.note);
@@ -592,8 +730,8 @@ impl Walk<'_> {
                 }
                 _ => {}
             }
-            if matches!(last, "begin" | "middle") {
-                self.syllables.insert(key, open);
+            if matches!(s.last.as_str(), "begin" | "middle") {
+                self.syllables.insert(key, s.open);
             }
         }
     }
@@ -608,21 +746,29 @@ impl Walk<'_> {
         for (voice, mut sounds) in voices {
             let named = !voice.starts_with('(');
             sounds.sort_by(|a, b| a.start.total_cmp(&b.start));
-            let mut last = sounds[0].clone();
-            for s in &sounds[1..] {
-                let over = last.end - s.start;
-                if over > slack && named {
-                    if last.staff == s.staff {
-                        said.push((Rule::VoiceOverlap, s.line, voice.clone(), format!(
-                            "voice {voice}: a note starts at beat {}, and the one before lasts to beat {}", show(s.start + 1.0), show(last.end + 1.0))));
-                    } else {
+            // what has sounded so far: the note, and the note or rest, that lasts longest
+            let (mut note, mut last): (Option<Sound>, Sound) = (None, sounds[0].clone());
+            for (i, s) in sounds.iter().enumerate() {
+                let over = |x: &Sound| x.end - s.start > slack;
+                let hit = note.as_ref().filter(|x| !s.rest && over(x));
+                if let Some(x) = hit.or((i > 0 && over(&last)).then_some(&last)).filter(|_| named) {
+                    if x.staff != s.staff {
                         said.push((Rule::VoiceSharedByStaves, s.line, voice.clone(),
-                            format!("voice {voice} sounds on staves {} and {} at once", last.staff, s.staff)));
+                            format!("voice {voice} sounds on staves {} and {} at once", x.staff, s.staff)));
                         break;
                     }
-                } else if -over > slack && named && !bar.covered(last.end, s.start) {
+                    let (rule, what) = if hit.is_some() { (Rule::VoiceOverlap, ("note", "one")) } else {
+                        let name = |x: &Sound| if x.rest { "rest" } else { "note" };
+                        (Rule::RestOverlap, (name(s), name(x)))
+                    };
+                    said.push((rule, s.line, voice.clone(), format!(
+                        "voice {voice}: a {} starts at beat {}, and the {} before lasts to beat {}", what.0, show(s.start + 1.0), what.1, show(x.end + 1.0))));
+                } else if s.start - last.end > slack && named && !bar.covered(last.end, s.start) {
                     said.push((Rule::VoiceGap, s.line, voice.clone(),
                         format!("voice {voice} has nothing from beat {} to beat {}", show(last.end + 1.0), show(s.start + 1.0))));
+                }
+                if !s.rest && note.as_ref().is_none_or(|x| s.end > x.end) {
+                    note = Some(s.clone());
                 }
                 if s.end > last.end {
                     last = s.clone();
@@ -630,6 +776,10 @@ impl Walk<'_> {
             }
             let last = sounds.iter().max_by(|a, b| a.end.total_cmp(&b.end)).expect("a voice has a sound");
             let want = bar.length(&last.staff);
+            if let Some(w) = want.filter(|w| last.end > *w && bar.held.contains(&voice)) {
+                bar.ends.push(w);
+                continue;
+            }
             bar.ends.push(last.end);
             if want.is_some_and(|w| last.end - w > slack) && !bar.free {
                 bar.over.push(Over { voice, reach: last.end, line: last.line });
@@ -638,6 +788,11 @@ impl Walk<'_> {
                 said.push((Rule::VoiceIncomplete, last.line, voice.clone(),
                     format!("voice {voice} stops after {} of {} beats", show(last.end), show(end))));
             }
+        }
+        if !bar.held.is_empty() && bar.over.is_empty() {
+            // the next bar begins at the barline, not where the held note ends
+            bar.extent = bar.lasts();
+            bar.reach = bar.extent;
         }
         *self.now() = bar;
         for (rule, line, voice, message) in said {
@@ -659,10 +814,7 @@ impl Walk<'_> {
             let said = format!("“{}-” begins a word that is not ended", o.note);
             self.say_open(Rule::SyllableUnmatched, &o, said);
         }
-        for t in std::mem::take(&mut self.ties).into_values().flatten() {
-            let said = format!("a tie starts on {}, and nothing there stops it", t.open.note);
-            self.say_open(Rule::TieUnmatched, &t.open, said);
-        }
+        self.match_ties();
         self.short_bars();
     }
 

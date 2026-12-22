@@ -30,10 +30,11 @@ rules! {
     DivisionsMissing "divisions-missing" Error "A duration appears before any <divisions>, or <divisions> is not positive."
     BackupBeforeStart "backup-before-start" Error "A <backup> goes back past the start of its bar."
     VoiceOverlap "voice-overlap" Error "A note starts before the previous note of its voice has ended."
+    RestOverlap "rest-overlap" Warning "A rest lies over a note or another rest of its own voice."
     VoiceSharedByStaves "voice-shared-by-staves" Warning "One voice number sounds on two staves at once."
     BarOverfull "bar-overfull" Error "A voice runs past the end of its bar."
     BarIncomplete "bar-incomplete" Warning "No voice fills the bar, and it is not a pickup, a split bar or a section end."
-    MeterMismatch "meter-mismatch" Warning "All voices agree on a bar length that is longer than the time signature."
+    MeterMismatch "meter-mismatch" Warning "All parts, or all voices of a single part, agree on a bar longer than the time signature."
     VoiceGap "voice-gap" Warning "A voice has a hole with no rest and no <forward> to account for it."
     VoiceIncomplete "voice-incomplete" Warning "A voice stops before the others in its bar, with no rest and no <forward>."
     DurationMismatch "duration-mismatch" Warning "A note's <duration> differs from its written type, dots and tuplet."
@@ -42,6 +43,7 @@ rules! {
     // parts against each other
     PartMissing "part-missing" Error "A part is declared in <part-list> but has no music."
     MeasureCount "measure-count" Error "Parts have different numbers of bars."
+    PartsApart "parts-apart" Error "Parts that each fill their own time signature last differently long in the same bar."
     MeterDisagrees "meter-disagrees" Warning "Parts have time signatures of different length at the same place."
     // things that open and close
     TieUnmatched "tie-unmatched" Warning "A tie starts or stops with no partner of the same pitch."

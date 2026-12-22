@@ -201,7 +201,7 @@ fn parts_against_each_other() {
     expect(&[&[&bar, &bar], &[&bar, &bar], &[&bar]], &["measure-count"]);
     let three = String::from("<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>") + &n(8, "1") + &n(4, "1");
     let next = n(8, "1") + &n(4, "1");
-    expect(&[&[&bar, &bar, &bar], &[&bar, &bar, &bar], &[&bar, &three, &next]], &["meter-disagrees"]);
+    expect(&[&[&bar, &bar, &bar], &[&bar, &bar, &bar], &[&bar, &three, &next]], &["parts-apart", "parts-apart"]);
 }
 
 #[test]
@@ -305,4 +305,93 @@ fn what_is_not_a_score_is_refused_and_does_not_panic() {
         let _ = found(&score(&[&[&n(16, "1")]]).replace("<divisions>4", &format!("<divisions>{odd}")));
         let _ = found(&score(&[&[&n(16, "1")]]).replace("<duration>16", &format!("<duration>{odd}")));
     }
+}
+
+fn time(beats: u32, kind: u32) -> String {
+    format!("<attributes><time><beats>{beats}</beats><beat-type>{kind}</beat-type></time></attributes>")
+}
+
+#[test]
+fn parts_that_come_apart() {
+    let (four, six) = (n(16, "1"), n(8, "1") + &n(8, "1") + &n(8, "1"));
+    let compound = time(12, 8) + &six;
+    expect(&[&[&four, &four], &[&compound, &six]], &["parts-apart", "parts-apart"]);
+    // a silent part cannot come apart from the others, though its time signature differs
+    let rest = |d: u32| format!("<note><rest measure=\"yes\"/><duration>{d}</duration><voice>1</voice></note>");
+    expect(&[&[&rest(16), &rest(16)], &[&compound, &six]], &["meter-disagrees"]);
+    // written so on purpose
+    let free = |b: &str| format!("non-controlling=\"yes\"|{b}");
+    expect(&[&[&free(&four)], &[&free(&compound)]], &["meter-disagrees"]);
+    // the longer part steps back to where the other ends
+    expect(&[&[&four, &four], &[&(compound.clone() + &back(8)), &four]], &["meter-disagrees"]);
+    // the same length by another name
+    expect(&[&[&four], &[&(time(2, 2) + &four)]], &[]);
+}
+
+#[test]
+fn a_long_bar_is_the_meters_fault_only_if_all_parts_are_as_long() {
+    let long = n(16, "1") + &n(4, "1");
+    let stops_early = long.clone() + &back(20) + &n(16, "2");
+    let full = n(16, "1");
+    expect(&[&[&full, &stops_early, &full], &[&full, &long, &full]], &["meter-mismatch"]);
+    expect(&[&[&full, &long, &full], &[&full, &full, &full]], &["bar-overfull"]);
+    // each part has a voice that fits, and it is the long ones that are wrong
+    expect(&[&[&full, &stops_early, &full], &[&full, &stops_early, &full]], &["bar-overfull", "bar-overfull"]);
+    // in a single part a voice that fits its bar speaks against the one that does not
+    middle(&stops_early, &["bar-overfull"]);
+}
+
+#[test]
+fn a_note_held_over_the_barline() {
+    let full = n(16, "1");
+    let held = n(8, "1") + &n(16, "1");
+    expect(&[&[&full, &(held.clone() + &back(8)), &full]], &[]);
+    expect(&[&[&full, &held, &full]], &["bar-overfull"]);
+    // going back to the start for the next voice is no step back to the barline
+    middle(&(held.clone() + &back(24) + &n(16, "2")), &["bar-overfull"]);
+    // nor does it excuse a note that begins after the barline
+    middle(&(n(16, "1") + &n(4, "1") + &back(4)), &["bar-overfull"]);
+}
+
+#[test]
+fn rests_that_overlap_are_a_lesser_matter() {
+    let rest = |d: u32| format!("<note><rest/><duration>{d}</duration><voice>1</voice></note>");
+    middle(&(n(16, "1") + &back(16) + &rest(16)), &["rest-overlap"]);
+    middle(&(rest(16) + &back(16) + &n(16, "1")), &["rest-overlap"]);
+    // a rest in between does not hide two notes that overlap
+    middle(&(n(16, "1") + &back(12) + &rest(4) + &n(8, "1")), &["voice-overlap", "rest-overlap"]);
+}
+
+#[test]
+fn ties_across_voices_and_from_grace_notes() {
+    let tied = |step: &str, d: u32, voice: &str, kind: &str| full(step, d, voice, &format!("<tie type=\"{kind}\"/>"), "");
+    // voice 1 is written first and has the stop
+    middle(&(n(12, "1") + &tied("E", 4, "1", "stop") + &back(16) + &tied("E", 12, "2", "start") + &forward(4)), &[]);
+    let grace = "<note><grace/><pitch><step>C</step><octave>4</octave></pitch><tie type=\"start\"/><voice>1</voice><type>eighth</type></note>";
+    middle(&(String::from(grace) + &tied("C", 16, "1", "stop")), &[]);
+    middle(&(String::from(grace) + &n(16, "1")), &["tie-unmatched"]);
+    // a broken chord: each note is tied over the others into the chord, which is written first here
+    middle(&(n(8, "1") + &tied("E", 8, "1", "stop") + &back(16) + &tied("E", 4, "2", "start") + &n(12, "2")), &[]);
+    // two voices meet on one note
+    middle(&(tied("E", 8, "1", "start") + &tied("E", 8, "1", "stop") + &back(16) + &tied("E", 8, "2", "start") + &forward(8)), &[]);
+    // a start does not wait for a stop many bars later
+    expect(&[&[&tied("C", 16, "1", "start"), &n(16, "1"), &n(16, "1"), &tied("C", 16, "1", "stop")]], &["tie-unmatched", "tie-unmatched"]);
+}
+
+#[test]
+fn a_stray_slur_stop_leaves_the_next_slur_alone() {
+    let slur = |k: &str| full("C", 8, "1", "", &format!("<notations><slur type=\"{k}\" number=\"1\"/></notations>"));
+    let xml = score(&[&[&n(16, "1"), &(slur("stop") + &slur("start")), &(slur("stop") + &n(8, "1"))]]);
+    let f = found(&xml);
+    assert_eq!(f.iter().map(|f| (f.rule.id(), f.measure.as_deref())).collect::<Vec<_>>(), [("slur-unmatched", Some("2"))]);
+}
+
+#[test]
+fn words_that_change_voice_and_syllables_that_share_a_note() {
+    let sung = |d: u32, voice: &str, lyric: &str| full("C", d, voice, "", &format!("<lyric number=\"1\">{lyric}</lyric>"));
+    let one = |kind: &str, text: &str| format!("<syllabic>{kind}</syllabic><text>{text}</text>");
+    // "ing" is written first and sung second
+    middle(&(n(8, "1") + &sung(8, "1", &one("end", "ing")) + &back(16) + &sung(8, "2", &one("begin", "fall")) + &forward(8)), &[]);
+    let shared = one("single", " ") + "<elision> </elision>" + &one("single", "v") + "<elision> </elision>" + &one("begin", "po");
+    middle(&(sung(8, "1", &shared) + &sung(8, "1", &one("end", "le"))), &[]);
 }

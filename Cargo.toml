@@ -1,6 +1,6 @@
 [package]
 name = "musicxml-lint"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 description = "A linter for MusicXML: the official schema, plus the musical rules a schema cannot express"

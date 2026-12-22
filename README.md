@@ -54,9 +54,17 @@ Bar lengths are where a naive check goes wrong, so these are not reported:
 - silence written as `<forward>`, and cue notes, which take time and belong to no voice
 - overlap between notes that have no voice number
 - a tuplet that `<divisions>` is too coarse to hold exactly
+- a note held over the barline, where the file then steps back to the bar's end
 
-Where every voice of a bar agrees on a length longer than the time signature, the time signature is reported
-(`meter-mismatch`, a warning) and not the voices.
+Where all parts last equally long and longer than the time signature, and at least one of them does so in all
+its voices, the time signature is reported (`meter-mismatch`, a warning) and not the voices. A single voice on
+its own has nothing to agree with and is reported as too long.
+
+Parts that each fill their own time signature and still end the same bar at different times no longer sound
+together from there on. That is an error (`parts-apart`), unless the bar is marked `non-controlling`, which is
+how MusicXML says that parts are barred differently on purpose.
+
+Ties are matched by pitch and time, whatever voices they are written in, and words by the order they are sung.
 
 ## What it does not do
 

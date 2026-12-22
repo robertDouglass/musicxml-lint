@@ -32,7 +32,8 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
         lengths(&here, k, out);
         let meters: Vec<Option<i64>> = here.iter().map(|p| p.bars[k].length("").map(ticks)).collect();
         let known: Vec<i64> = meters.iter().flatten().copied().collect();
-        if known.iter().any(|m| *m != known[0]) {
+        let apart = apart(&here, k, out);
+        if known.iter().any(|m| *m != known[0]) && !apart {
             if meters != was {
                 // said once, where it starts
                 let common = self::usual(&known).unwrap_or(0);
@@ -42,7 +43,7 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
                 }
             }
             was = meters;
-        } else {
+        } else if !apart {
             was.clear();
         }
     }
@@ -64,18 +65,42 @@ fn usual<T: Copy + Eq + std::hash::Hash>(xs: &[T]) -> Option<T> {
     xs.iter().copied().find(|x| count[x] == *most)
 }
 
-/// Bars longer or shorter than their meter. Where several voices all agree on another length it is the time
-/// signature that does not hold (free barring, a cadenza, an unmarked change), and that is said once.
+/// Parts that have notes here, each filling its own time signature, and end at different times: from here on they
+/// no longer sound together. A part that does not fit its own time signature is told so in `lengths`.
+fn apart(parts: &[&Part], k: usize, out: &mut Vec<Finding>) -> bool {
+    let whole = |b: &crate::walk::Bar| b.length("").is_some_and(|w| (b.lasts() - w).abs() <= b.slack);
+    let full: Vec<&&Part> = parts.iter().filter(|p| p.bars[k].sounds && !p.bars[k].free && !p.bars[k].wound_back && whole(&p.bars[k])).collect();
+    let Some(common) = usual(&full.iter().map(|p| ticks(p.bars[k].length("").unwrap_or(0.0))).collect::<Vec<_>>()) else { return false };
+    let other = full.iter().find(|p| {
+        let b = &p.bars[k];
+        (b.lasts() - common as f64 / 1e4).abs() > b.slack + 1e-3
+    });
+    if let Some(p) = other {
+        let said = format!("part {} lasts {} beats here, other parts {}", p.id, show(p.bars[k].lasts()), untick(common));
+        out.push(p.finding(Rule::PartsApart, p.bars[k].line, k, None, said));
+    }
+    other.is_some()
+}
+
+/// Bars longer or shorter than their meter. Where all parts, or several voices of the only part, agree on another
+/// length (a voice here and there may stop early) it is the time signature that does not hold (free barring, a cadenza, an unmarked change), and that is
+/// said once. One voice on its own has nothing to agree with.
 fn lengths(parts: &[&Part], k: usize, out: &mut Vec<Finding>) {
     let bars = || parts.iter().map(|p| &p.bars[k]);
     let slack = bars().map(|b| b.slack).fold(EPS, f64::max);
     let ends: Vec<f64> = bars().flat_map(|b| b.ends.iter().copied()).collect();
     let agree = ends.len() > 1 && ends.iter().all(|e| (e - ends[0]).abs() <= slack);
+    let lasts: Vec<f64> = bars().filter(|b| !b.ends.is_empty()).map(|b| b.lasts()).collect();
+    // Every part is as long, and at least one of them in all its voices: where each part still has a voice
+    // that fits, the others are what is wrong.
+    let together = ends.len() > 1
+        && lasts.iter().all(|x| (x - lasts[0]).abs() <= slack)
+        && bars().any(|b| !b.ends.is_empty() && b.ends.iter().all(|e| (e - lasts[0]).abs() <= slack));
     if let Some(p) = parts.iter().find(|p| !p.bars[k].over.is_empty()) {
-        if agree {
+        if together {
             let b = &p.bars[k];
             let want = b.length("").map_or("fewer".into(), show);
-            let said = format!("every voice has {} beats, and the time signature gives {want}", show(ends[0]));
+            let said = format!("every {} has {} beats, and the time signature gives {want}", if agree { "voice" } else { "part" }, show(b.lasts()));
             out.push(p.finding(Rule::MeterMismatch, b.line, k, None, said));
         } else {
             for p in parts {
