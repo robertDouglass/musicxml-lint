@@ -60,10 +60,10 @@ Where every voice of a bar agrees on a length longer than the time signature, th
 
 It does not know what was printed. A file can pass with wrong notes. It does not repair files.
 
-## Schema
+## Licence
 
-`schema/` holds the W3C's MusicXML 4.0 XSD files, unchanged. Their copyright and licence notice is at the top
-of `musicxml.xsd`.
+MIT; see [LICENSE](LICENSE). The files in `schema/` are the W3C's MusicXML 4.0 XSD files, unchanged, and are not
+under that licence: their own copyright and licence notice is at the top of `musicxml.xsd`.
 
 ## Related work
 
