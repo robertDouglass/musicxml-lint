@@ -225,6 +225,8 @@ struct Walk<'o> {
     meters: HashMap<String, Option<f64>>,
     staves: usize,
     staff_told: bool,
+    /// Said once in a part: its notes begin and no `<time>` has been read.
+    time_told: bool,
     /// Start of the current bar from the start of the part.
     clock: f64,
     notes: usize,
@@ -252,6 +254,7 @@ impl Part {
             meters: HashMap::new(),
             staves: 1,
             staff_told: false,
+            time_told: false,
             clock: 0.0,
             notes: 0,
             ties: BTreeMap::new(),
@@ -338,6 +341,11 @@ impl Walk<'_> {
                 "note" => {
                     let grace = child(el, "grace").is_some();
                     let length = if grace { 0.0 } else { self.duration(el) };
+                    if length > 0.0 && self.meters.is_empty() && !self.time_told {
+                        // free time is a <time> too (senza-misura); with none at all nothing says how long a bar is
+                        self.time_told = true;
+                        self.say(Rule::TimeMissing, self.lines.of(el), None, "the notes begin and no time signature has been given");
+                    }
                     if child(el, "chord").is_some() {
                         let start = match chord_of {
                             None => {

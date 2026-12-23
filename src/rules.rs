@@ -27,6 +27,7 @@ macro_rules! rules {
 rules! {
     Schema "schema" Error "The document breaks the MusicXML 4.0 schema."
     // time
+    TimeMissing "time-missing" Warning "A part's notes begin before any time signature, so no bar of it can be checked for length."
     DivisionsMissing "divisions-missing" Error "A duration appears before any <divisions>, or <divisions> is not positive."
     BackupBeforeStart "backup-before-start" Error "A <backup> goes back past the start of its bar."
     VoiceOverlap "voice-overlap" Error "A note starts before the previous note of its voice has ended."

@@ -64,6 +64,9 @@ Parts that each fill their own time signature and still end the same bar at diff
 together from there on. That is an error (`parts-apart`), unless the bar is marked `non-controlling`, which is
 how MusicXML says that parts are barred differently on purpose.
 
+A part whose notes begin before any time signature is reported once (`time-missing`, a warning): none of its
+bars can be checked for length until one is given. Free time written as `senza-misura` is a time signature.
+
 Ties are matched by pitch and time, whatever voices they are written in, and words by the order they are sung.
 
 ## What it does not do
