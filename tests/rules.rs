@@ -91,6 +91,26 @@ fn a_bar_every_voice_makes_longer_is_the_meters_fault() {
 }
 
 #[test]
+fn notes_before_any_time_signature() {
+    let bare = |xml: String| xml.replacen("<time><beats>4</beats><beat-type>4</beat-type></time>", "", 1);
+    // said once, at the first note, however many bars follow
+    let f = found(&bare(score(&[&[&n(16, "1"), &n(16, "1"), &n(16, "1")]])));
+    assert_eq!(f.iter().map(|f| f.rule.id()).collect::<Vec<_>>(), ["time-missing"], "{f:#?}");
+    assert_eq!((f[0].part.as_deref(), f[0].measure.as_deref()), (Some("P1"), Some("1")));
+    // a time signature that comes only later leaves the bars before it without one
+    let late = time(4, 4) + &n(16, "1");
+    let f = found(&bare(score(&[&[&n(16, "1"), &late, &n(16, "1")]])));
+    assert_eq!(f.iter().map(|f| f.rule.id()).collect::<Vec<_>>(), ["time-missing"], "{f:#?}");
+    assert_eq!(f[0].measure.as_deref(), Some("1"));
+    // each part is told for itself: only the first part lost its time signature here
+    let f = found(&bare(score(&[&[&n(16, "1")], &[&n(16, "1")]])));
+    assert_eq!(f.iter().map(|f| (f.rule.id(), f.part.as_deref())).collect::<Vec<_>>(), [("time-missing", Some("P1"))], "{f:#?}");
+    // free time is stated, so it is not missing
+    let free = bare(score(&[&[&n(16, "1"), &n(8, "1")]])).replacen("</divisions>", "</divisions><time><senza-misura/></time>", 1);
+    assert!(found(&free).is_empty(), "{:#?}", found(&free));
+}
+
+#[test]
 fn free_time_has_no_length_to_break() {
     let free = String::from("<attributes><time><senza-misura/></time></attributes>") + &n(16, "1") + &n(8, "1");
     middle(&free, &[]);
