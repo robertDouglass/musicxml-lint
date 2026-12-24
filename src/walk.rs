@@ -153,7 +153,8 @@ pub struct Bar {
     pub held_silence: bool,
     /// Where chord symbols and figures stand: over silence they give it a length.
     pub chords: Vec<f64>,
-    /// The bar gives a time signature.
+    /// The bar gives another time signature than the one before it. Many programs state the same one again after a
+    /// double bar or at a new line.
     pub timed: bool,
     /// Repeat signs: back from here, and the place to go back to.
     pub repeats: bool,
@@ -256,6 +257,8 @@ struct Walk<'o> {
     out: &'o mut Vec<Finding>,
     divisions: Option<f64>,
     meters: HashMap<String, Option<f64>>,
+    /// The time signature as written.
+    sign: String,
     staves: usize,
     staff_told: bool,
     /// Said once in a part: its notes begin and no `<time>` has been read.
@@ -285,6 +288,7 @@ impl Part {
             out,
             divisions: None,
             meters: HashMap::new(),
+            sign: String::new(),
             staves: 1,
             staff_told: false,
             time_told: false,
@@ -464,7 +468,9 @@ impl Walk<'_> {
         }
         let times: Vec<Node> = children(el, "time").collect();
         if !times.is_empty() {
-            self.now().timed = true;
+            let sign = times.iter().flat_map(|t| t.descendants()).filter_map(|n| n.text()).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+            self.now().timed = sign != self.sign;
+            self.sign = sign;
             if times.iter().any(|t| t.attribute("number").is_none()) {
                 self.meters.clear();
             }

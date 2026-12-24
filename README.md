@@ -71,7 +71,7 @@ One bar written as two, each filled up to the time signature with rests that are
 (`print-object="no"`), is an error (`split-bar-padded`): every `<duration>` adds up, the page shows one bar with a
 double bar or a repeat inside it, and a player stops in the middle of it. It is said only where every part with
 something to say prints the same stretch of both bars and the two stretches add up to exactly one bar. On 40,289 public
-scores it was said of 17, and every one of them was such a bar. A bar that all parts pad in that way and that no
+scores it was said of 22, and every one of them was such a bar. A bar that all parts pad in that way and that no
 neighbour completes is a warning (`bar-padded`). Not reported: padding before the first note or after the last,
 padding written as `<forward>`, a hidden rest under a fermata, a chord symbol or a figure, and a part that is silent
 where others play.

@@ -443,6 +443,9 @@ fn one_bar_written_as_two_and_filled_up() {
     split(&(six.clone() + &unseen(10)), &(unseen(6) + &ten), &["split-bar-padded"]);
     split(&(six.clone() + &unseen(10)), &ten, &["split-bar-padded"]);
     split(&six, &(unseen(6) + &ten), &["split-bar-padded"]);
+    // the same time signature may be stated again after the split; another one starts something new
+    split(&(six.clone() + &unseen(10)), &(time(4, 4) + &ten), &["split-bar-padded"]);
+    split(&(six.clone() + &unseen(10)), &(time(2, 2) + &ten), &["bar-padded"]);
     // plainly written short, or with rests a reader sees, nothing is wrong
     split(&six, &ten, &[]);
     split(&(six.clone() + &seen(10)), &(ten.clone() + &seen(6)), &[]);
