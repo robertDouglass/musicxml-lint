@@ -144,6 +144,21 @@ pub struct Bar {
     pub ends: Vec<f64>,
     /// Something other than a rest sounds here.
     pub sounds: bool,
+    /// From the first to the last printed note or rest; None where nothing is printed.
+    pub shown: Option<(f64, f64)>,
+    /// A printed rest shorter than the bar: the part shows where in the bar it is silent.
+    pub counts: bool,
+    /// Rests that are not printed (`print-object="no"`), and a sign that one of them is meant to last: a fermata.
+    pub hidden: Vec<(f64, f64)>,
+    pub held_silence: bool,
+    /// Where chord symbols and figures stand: over silence they give it a length.
+    pub chords: Vec<f64>,
+    /// The bar gives another time signature than the one before it. Many programs state the same one again after a
+    /// double bar or at a new line.
+    pub timed: bool,
+    /// Repeat signs: back from here, and the place to go back to.
+    pub repeats: bool,
+    pub repeated_from: bool,
     /// Voices whose last note is held into the next bar, the file having stepped back to this one's end.
     held: HashSet<String>,
     /// The file ends the bar by going back, to a point after its start: that point, not the longest voice, is its end.
@@ -161,6 +176,25 @@ impl Bar {
 
     pub fn length(&self, staff: &str) -> Option<f64> {
         self.lengths.get(staff).or(self.lengths.get("")).copied().flatten()
+    }
+
+    /// What the part says about the length of its printed music here: the stretch from its first to its last printed note
+    /// or rest. None where it only rests all through the bar, which says nothing.
+    pub fn says(&self) -> Option<(f64, f64)> {
+        self.shown.filter(|_| self.sounds || self.counts)
+    }
+
+    /// Whether rests that are not printed, and nothing else, fill the bar on both sides of its printed music.
+    pub fn padded(&self) -> bool {
+        let Some((first, last)) = self.says() else { return false };
+        let end = self.extent.max(self.reach);
+        let from = |t: f64| self.hidden.iter().any(|h| (h.0 - t).abs() <= self.slack || h.0 < t && h.1 > t + self.slack);
+        let to = |t: f64| self.hidden.iter().any(|h| (h.1 - t).abs() <= self.slack || h.1 > t && h.0 < t - self.slack);
+        (first <= self.slack || from(0.0) && to(first))
+            && (end - last <= self.slack || from(last) && to(end))
+            && (first > self.slack || end - last > self.slack)
+            && !self.held_silence
+            && self.chords.iter().all(|t| *t > first - self.slack && *t < last - self.slack)
     }
 
     /// Whether `<forward>`s account for the hole from start to end.
@@ -223,6 +257,8 @@ struct Walk<'o> {
     out: &'o mut Vec<Finding>,
     divisions: Option<f64>,
     meters: HashMap<String, Option<f64>>,
+    /// The time signature as written.
+    sign: String,
     staves: usize,
     staff_told: bool,
     /// Said once in a part: its notes begin and no `<time>` has been read.
@@ -252,6 +288,7 @@ impl Part {
             out,
             divisions: None,
             meters: HashMap::new(),
+            sign: String::new(),
             staves: 1,
             staff_told: false,
             time_told: false,
@@ -397,6 +434,7 @@ impl Walk<'_> {
                     }
                     self.now().wound_back = cursor > EPS;
                 }
+                "harmony" | "figured-bass" => self.now().chords.push(cursor),
                 "attributes" => self.attributes(el, cursor),
                 "barline" => self.barline(el),
                 "direction" => self.direction(el),
@@ -430,6 +468,9 @@ impl Walk<'_> {
         }
         let times: Vec<Node> = children(el, "time").collect();
         if !times.is_empty() {
+            let sign = times.iter().flat_map(|t| t.descendants()).filter_map(|n| n.text()).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+            self.now().timed = sign != self.sign;
+            self.sign = sign;
             if times.iter().any(|t| t.attribute("number").is_none()) {
                 self.meters.clear();
             }
@@ -445,6 +486,11 @@ impl Walk<'_> {
     }
 
     fn barline(&mut self, el: Node) {
+        match child(el, "repeat").and_then(|r| r.attribute("direction")) {
+            Some("backward") => self.now().repeats = true,
+            Some("forward") => self.now().repeated_from = true,
+            _ => {}
+        }
         let style = matches!(text(el, "bar-style"), Some("light-light" | "light-heavy" | "heavy-light" | "heavy-heavy" | "heavy"));
         if style || child(el, "repeat").is_some() || child(el, "ending").is_some() {
             if el.attribute("location") == Some("left") {
@@ -496,6 +542,14 @@ impl Walk<'_> {
                 bar.slack += step;
             }
             bar.extent = bar.extent.max(start + length);
+            if length > 0.0 && rest && el.attribute("print-object") == Some("no") {
+                bar.hidden.push((start, start + length));
+                bar.held_silence |= children(el, "notations").any(|n| child(n, "fermata").is_some());
+            } else if length > 0.0 {
+                let (first, last) = bar.shown.unwrap_or((start, start));
+                bar.shown = Some((first.min(start), last.max(start + length)));
+                bar.counts |= rest && bar.length(staff).is_some_and(|w| w - length > bar.slack);
+            }
             if child(el, "cue").is_some() {
                 // a cue shows another part's music: it takes up time and is nobody's to sing or play
                 bar.forwards.push((start, start + length));

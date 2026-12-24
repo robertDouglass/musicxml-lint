@@ -415,3 +415,80 @@ fn words_that_change_voice_and_syllables_that_share_a_note() {
     let shared = one("single", " ") + "<elision> </elision>" + &one("single", "v") + "<elision> </elision>" + &one("begin", "po");
     middle(&(sung(8, "1", &shared) + &sung(8, "1", &one("end", "le"))), &[]);
 }
+
+/// A rest that is not printed.
+fn unseen(d: u32) -> String {
+    format!("<note print-object=\"no\"><rest/><duration>{d}</duration><voice>1</voice></note>")
+}
+
+fn seen(d: u32) -> String {
+    format!("<note><rest/><duration>{d}</duration><voice>1</voice></note>")
+}
+
+const DOUBLE: &str = "<barline location=\"right\"><bar-style>light-light</bar-style></barline>";
+const REPEAT: &str = "<barline location=\"right\"><repeat direction=\"backward\"/></barline>";
+
+#[test]
+fn one_bar_written_as_two_and_filled_up() {
+    let full = n(16, "1");
+    let split = |a: &str, b: &str, rules: &[&str]| {
+        let a = format!("{a}{DOUBLE}");
+        // an organ that only rests says nothing about where the bar is split
+        let organ = format!("{}{}{}", seen(16), back(16), seen(16).replace(">1<", ">5<"));
+        expect(&[&[&full, &a, b, &full], &[&full, &a, b, &full], &[&organ, &organ, &organ, &organ]], rules);
+    };
+    let (six, ten) = (format!("{}{}", n(4, "1"), n(2, "1")), format!("{}{}", n(8, "1"), n(2, "1")));
+    split(&(six.clone() + &unseen(10)), &(ten.clone() + &unseen(6)), &["split-bar-padded"]);
+    // the filling may stand before the second half, or in one half only
+    split(&(six.clone() + &unseen(10)), &(unseen(6) + &ten), &["split-bar-padded"]);
+    split(&(six.clone() + &unseen(10)), &ten, &["split-bar-padded"]);
+    split(&six, &(unseen(6) + &ten), &["split-bar-padded"]);
+    // the same time signature may be stated again after the split; another one starts something new
+    split(&(six.clone() + &unseen(10)), &(time(4, 4) + &ten), &["split-bar-padded"]);
+    split(&(six.clone() + &unseen(10)), &(time(2, 2) + &ten), &["bar-padded"]);
+    // plainly written short, or with rests a reader sees, nothing is wrong
+    split(&six, &ten, &[]);
+    split(&(six.clone() + &seen(10)), &(ten.clone() + &seen(6)), &[]);
+    // no time signature is completed: each bar is only longer than it looks
+    split(&(six.clone() + &unseen(10)), &(n(8, "1") + &unseen(8)), &["bar-padded", "bar-padded"]);
+    // silence written as time and not as a rest: two endings written after each other look like this
+    split(&(six.clone() + &forward(10)), &(ten.clone() + &forward(6)), &[]);
+}
+
+#[test]
+fn a_split_bar_is_described() {
+    let (a, b) = (format!("{}{}{DOUBLE}", n(8, "1"), unseen(8)), n(8, "1") + &unseen(8));
+    let f = found(&score(&[&[&n(16, "1"), &a, &b, &n(16, "1")]]));
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].message, "bars 2 and 3 are one bar of 4 beats, 2 + 2; rests that are not printed fill them up, and the music stops for 4 beats");
+    assert_eq!((f[0].measure.as_deref(), f[0].measure_index, f[0].part.as_deref()), (Some("2"), Some(2), None));
+}
+
+#[test]
+fn unseen_rests_that_may_be_meant() {
+    let (full, a, b) = (n(16, "1"), n(8, "1") + &unseen(8), n(8, "1") + &unseen(8));
+    // another part goes on
+    expect(&[&[&full, &a, &b, &full], &[&full, &full, &b, &full]], &["bar-padded"]);
+    let held = n(8, "1") + &unseen(8).replace("</voice>", "</voice><notations><fermata/></notations>");
+    expect(&[&[&full, &held, &full]], &[]);
+    let chord = n(8, "1") + "<harmony><root><root-step>C</root-step></root><kind>major</kind></harmony>" + &unseen(8);
+    expect(&[&[&full, &chord, &full]], &[]);
+    // a second voice that is hidden while the first sounds
+    let under = format!("{}{}{}", n(16, "1"), back(16), unseen(16).replace(">1<", ">2<"));
+    expect(&[&[&full, &under, &full]], &[]);
+}
+
+#[test]
+fn a_filled_last_bar_matters_only_where_the_piece_goes_on() {
+    let (pickup, full) = (n(4, "1"), n(16, "1"));
+    let last = full_last(&unseen(4));
+    expect(&[&[&pickup, &full, &last]], &[]);
+    expect(&[&[&pickup, &full, &(last.clone() + REPEAT)]], &["split-bar-padded"]);
+    // it goes back to somewhere else
+    let forward = "<barline location=\"left\"><repeat direction=\"forward\"/></barline>".to_owned() + &full;
+    expect(&[&[&pickup, &forward, &(last + REPEAT)]], &[]);
+}
+
+fn full_last(filling: &str) -> String {
+    format!("{}{}{filling}", n(8, "1"), n(4, "1"))
+}

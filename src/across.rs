@@ -26,6 +26,9 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
         let said = format!("part {} has {} bars, the others {usual}", p.id, p.bars.len());
         out.push(Finding { part: Some(p.id.clone()), ..Finding::new(Rule::MeasureCount, line, said) });
     }
+    if counts.iter().all(|n| *n == usual) {
+        padding(parts, usual, out);
+    }
     let mut was = Vec::new();
     for k in 0..counts.iter().copied().max().unwrap_or(0) {
         let here: Vec<&Part> = parts.iter().filter(|p| k < p.bars.len()).collect();
@@ -80,6 +83,83 @@ fn apart(parts: &[&Part], k: usize, out: &mut Vec<Finding>) -> bool {
         out.push(p.finding(Rule::PartsApart, p.bars[k].line, k, None, said));
     }
     other.is_some()
+}
+
+/// The printed music of a bar, as every part that says anything about it shows it.
+struct Shown {
+    first: f64,
+    last: f64,
+    want: f64,
+    /// Rests that are not printed fill the bar up in every one of those parts.
+    padded: bool,
+    slack: f64,
+}
+
+impl Shown {
+    fn lasts(&self) -> f64 {
+        self.last - self.first
+    }
+}
+
+fn shown(parts: &[Part], k: usize) -> Option<Shown> {
+    let bars = || parts.iter().map(|p| &p.bars[k]);
+    let want = bars().next()?.length("")?;
+    let slack = bars().map(|b| b.slack).fold(EPS, f64::max);
+    if bars().any(|b| b.free || b.length("") != Some(want)) || !bars().any(|b| b.sounds) {
+        return None;
+    }
+    let says: Vec<(&crate::walk::Bar, (f64, f64))> = bars().filter_map(|b| Some((b, b.says()?))).collect();
+    let (first, last) = says.first()?.1;
+    let agree = says.iter().all(|(_, s)| (s.0 - first).abs() <= slack && (s.1 - last).abs() <= slack);
+    let full = |b: &crate::walk::Bar| (b.extent.max(b.reach) - want).abs() <= slack;
+    let padded = says.iter().all(|(b, _)| b.padded() && full(b));
+    // a bar plainly written short can be the other half of a padded one
+    let short = || first <= slack && bars().all(|b| b.extent.max(b.reach) - last <= slack || b.says().is_none());
+    (agree && want - (last - first) > slack && (padded || short())).then_some(Shown { first, last, want, padded, slack })
+}
+
+/// Bars filled up to the time signature with rests that are not printed. Every `<duration>` adds up, so only what is
+/// printed shows the fault: all parts with anything to say stop, or begin, at the same place inside the bar. Two such
+/// bars that make up exactly one are one bar written as two (at a double bar, a repeat, the next verse).
+fn padding(parts: &[Part], bars: usize, out: &mut Vec<Finding>) {
+    let Some(lead) = parts.first() else { return };
+    let all: Vec<Option<Shown>> = (0..bars).map(|k| shown(parts, k)).collect();
+    let whole = |a: usize, b: usize| {
+        let (Some(x), Some(y)) = (&all[a], &all[b]) else { return false };
+        let slack = x.slack + y.slack;
+        (x.padded || y.padded) && x.first <= x.slack && (x.want - y.want).abs() <= EPS && (x.lasts() + y.lasts() - x.want).abs() <= slack
+    };
+    let name = |k: usize| lead.bars[k].number.clone().unwrap_or_else(|| (k + 1).to_string());
+    let mut told = vec![false; bars];
+    let mut say = |a: usize, b: usize, how: &str| {
+        let (Some(x), Some(y)) = (&all[a], &all[b]) else { return };
+        let said = format!(
+            "bars {} and {} are one bar of {} beats, {} + {}{how}; rests that are not printed fill them up, and the music stops for {} beats",
+            name(a), name(b), show(x.want), show(x.lasts()), show(y.lasts()),
+            show([x, y].iter().filter(|s| s.padded).map(|s| s.want - s.lasts()).sum()));
+        out.push(Finding { part: None, ..lead.finding(Rule::SplitBarPadded, lead.bars[a].line, a, None, said) });
+        told[a] = true;
+        told[b] = true;
+    };
+    let mut k = 0;
+    while k + 1 < bars {
+        if whole(k, k + 1) && !parts.iter().any(|p| p.bars[k + 1].timed) {
+            say(k, k + 1, "");
+            k += 1;
+        }
+        k += 1;
+    }
+    // the last bar completes the pickup, and repeats straight into it
+    let round = |p: &Part| p.bars[bars - 1].repeats && !p.bars[..bars - 1].iter().any(|b| b.repeats) && !p.bars.iter().any(|b| b.repeated_from);
+    if bars > 2 && whole(bars - 1, 0) && parts.iter().all(round) {
+        say(bars - 1, 0, ", with the repeat going straight from one to the other");
+    }
+    // silence before the first note or after the last is heard by nobody
+    for k in (1..bars.saturating_sub(1)).filter(|k| !told[*k]) {
+        let Some(s) = all[k].as_ref().filter(|s| s.padded) else { continue };
+        let said = format!("{} of {} beats are printed; rests that are not printed fill the bar up in every part", show(s.lasts()), show(s.want));
+        out.push(Finding { part: None, ..lead.finding(Rule::BarPadded, lead.bars[k].line, k, None, said) });
+    }
 }
 
 /// Bars longer or shorter than their meter. Where all parts, or several voices of the only part, agree on another
