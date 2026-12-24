@@ -67,6 +67,15 @@ how MusicXML says that parts are barred differently on purpose.
 A part whose notes begin before any time signature is reported once (`time-missing`, a warning): none of its
 bars can be checked for length until one is given. Free time written as `senza-misura` is a time signature.
 
+One bar written as two, each filled up to the time signature with rests that are not printed
+(`print-object="no"`), is an error (`split-bar-padded`): every `<duration>` adds up, the page shows one bar with a
+double bar or a repeat inside it, and a player stops in the middle of it. It is said only where every part with
+something to say prints the same stretch of both bars and the two stretches add up to exactly one bar. On 40,289 public
+scores it was said of 17, and every one of them was such a bar. A bar that all parts pad in that way and that no
+neighbour completes is a warning (`bar-padded`). Not reported: padding before the first note or after the last,
+padding written as `<forward>`, a hidden rest under a fermata, a chord symbol or a figure, and a part that is silent
+where others play.
+
 Ties are matched by pitch and time, whatever voices they are written in, and words by the order they are sung.
 
 ## What it does not do
