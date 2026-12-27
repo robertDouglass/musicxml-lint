@@ -48,6 +48,7 @@ rules! {
     MeasureCount "measure-count" Error "Parts have different numbers of bars."
     PartsApart "parts-apart" Error "Parts that each fill their own time signature last differently long in the same bar."
     MeterDisagrees "meter-disagrees" Warning "Parts have time signatures of different length at the same place."
+    MeterGap "meter-gap" Error "Resting parts have a longer meter and surplus rests interrupt a tie across the barline."
     // things that open and close
     TieUnmatched "tie-unmatched" Warning "A tie starts or stops with no partner of the same pitch."
     SlurUnmatched "slur-unmatched" Warning "A slur starts or stops with no partner."

@@ -144,6 +144,12 @@ pub struct Bar {
     pub ends: Vec<f64>,
     /// Something other than a rest sounds here.
     pub sounds: bool,
+    /// Include chord members in the last sounding release. A rest or forward is not a release.
+    pub sounding_end: f64,
+    pub rest_beyond_meter: f64,
+    pub protected: bool,
+    pub tied_out: Vec<(f64, String, String, i32)>,
+    pub tied_in: HashSet<(String, String, i32)>,
     /// From the first to the last printed note or rest; None where nothing is printed.
     pub shown: Option<(f64, f64)>,
     /// A printed rest shorter than the bar: the part shows where in the bar it is silent.
@@ -169,6 +175,13 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn common_meter(&self) -> Option<f64> {
+        if self.free || self.implicit || self.protected || self.lengths.len() != 1 || !self.chords.is_empty() {
+            return None;
+        }
+        self.length("")
+    }
+
     /// How long the part lasts here, by its notes and rests.
     pub fn lasts(&self) -> f64 {
         self.ends.iter().copied().fold(0.0, f64::max)
@@ -535,6 +548,8 @@ impl Walk<'_> {
             self.say(Rule::StaffUndeclared, line, written, said);
         }
         let ratio = child(el, "time-modification");
+        self.now().protected |= grace || child(el, "cue").is_some()
+            || children(el, "notations").any(|n| child(n, "fermata").is_some());
         if !grace {
             let step = 0.5 / self.divisions.unwrap_or(1.0);
             let bar = self.now();
@@ -542,6 +557,11 @@ impl Walk<'_> {
                 bar.slack += step;
             }
             bar.extent = bar.extent.max(start + length);
+            if !rest {
+                bar.sounding_end = bar.sounding_end.max(start + length);
+            } else if bar.length(staff).is_some_and(|m| (m - start).abs() <= bar.slack) {
+                bar.rest_beyond_meter = bar.rest_beyond_meter.max(start + length);
+            }
             if length > 0.0 && rest && el.attribute("print-object") == Some("no") {
                 bar.hidden.push((start, start + length));
                 bar.held_silence |= children(el, "notations").any(|n| child(n, "fermata").is_some());
@@ -618,6 +638,13 @@ impl Walk<'_> {
         }
         // half semitones, so that quarter tones stay apart; enharmonic spellings of a tie are the same key
         let key = 2 * (base + 12 * octave_number as i32) + (alter * 2.0).round() as i32;
+        let staff = || text(el, "staff").unwrap_or("1").to_owned();
+        if ties.contains("start") {
+            self.now().tied_out.push((start + length, staff(), voice_of(el), key));
+        }
+        if ties.contains("stop") && start.abs() <= EPS {
+            self.now().tied_in.insert((staff(), voice_of(el), key));
+        }
         let (at, slack, note) = (self.clock + start, self.now().slack, self.notes);
         let open = self.open(el, voice, &format!("{step}{octave}"));
         let here = self.ties.entry(key).or_default();

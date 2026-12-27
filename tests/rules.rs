@@ -44,6 +44,27 @@ fn forward(d: u32) -> String {
     format!("<forward><duration>{d}</duration></forward>")
 }
 
+#[test]
+fn rest_only_meter_interrupts_a_tie() {
+    let change = "<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>";
+    let rest = "<note><rest/><duration>4</duration></note>";
+    let start = full("C", 12, "1", "<tie type=\"start\"/>", "");
+    let stop = full("C", 12, "1", "<tie type=\"stop\"/>", "");
+    let silent = "<note><rest measure=\"yes\"/><duration>16</duration></note>";
+    let gap = |tail: &str, next: &str, other: &str| {
+        let bar = format!("{change}{start}{tail}");
+        let second = format!("{change}{other}");
+        let xml = score(&[&[silent, silent, silent], &[silent, &bar, next], &[silent, &second, next]]);
+        found(&xml).into_iter().any(|f| f.rule.id() == "meter-gap" && f.measure_index == Some(2))
+    };
+    let padded = format!("{}{rest}", n(12, "1"));
+    assert!(gap(rest, &stop, &padded));
+    assert!(!gap(rest, &n(12, "1"), &padded));
+    assert!(!gap(rest, &stop, &n(16, "1")));
+    assert!(!gap("", &stop, &n(12, "1")));
+    assert!(!gap(&rest.replace("</note>", "<notations><fermata/></notations></note>"), &stop, &padded));
+}
+
 fn found(xml: &str) -> Vec<Finding> {
     check(xml.as_bytes()).expect("readable")
 }

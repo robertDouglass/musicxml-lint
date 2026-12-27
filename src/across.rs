@@ -28,6 +28,9 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
     }
     if counts.iter().all(|n| *n == usual) {
         padding(parts, usual, out);
+        for k in 1..usual.saturating_sub(1) {
+            meter_gap(parts, k, out);
+        }
     }
     let mut was = Vec::new();
     for k in 0..counts.iter().copied().max().unwrap_or(0) {
@@ -48,6 +51,34 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
             was = meters;
         } else if !apart {
             was.clear();
+        }
+    }
+}
+
+/// Agreement on the padded extent is deceptive. The tie in a sounding part proves the two
+/// attacks should meet. A genuine longer note, independent clocks or a simple tutti rest do not.
+fn meter_gap(parts: &[Part], k: usize, out: &mut Vec<Finding>) {
+    let bars = || parts.iter().map(|p| &p.bars[k]);
+    let Some(short) = bars().find(|b| b.sounds).and_then(|b| b.common_meter()) else { return };
+    let Some(long) = bars().filter_map(|b| b.common_meter()).max_by(f64::total_cmp) else { return };
+    if long <= short + EPS || bars().filter(|b| b.sounds).count() < 2 { return }
+    for b in bars() {
+        let Some(m) = b.common_meter() else { return };
+        if (m - short).abs() > EPS && (b.sounds || (m - long).abs() > EPS)
+            || b.sounding_end > short + b.slack || (b.extent.max(b.reach) - long).abs() > b.slack {
+            return;
+        }
+    }
+    if !bars().any(|b| b.sounds && (b.rest_beyond_meter - long).abs() <= b.slack) { return }
+    for p in parts {
+        let b = &p.bars[k];
+        let next = &p.bars[k + 1];
+        if b.tied_out.iter().any(|(end, staff, voice, key)| (end - short).abs() <= b.slack
+            && next.tied_in.contains(&(staff.clone(), voice.clone(), *key))) {
+            let said = format!("rests add {} quarter notes between tied notes; sounding parts count {}, a resting part counts {}",
+                               show(long - short), show(short), show(long));
+            out.push(p.finding(Rule::MeterGap, b.line, k, None, said));
+            return;
         }
     }
 }

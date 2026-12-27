@@ -46,6 +46,11 @@ As a Rust library: `musicxml_lint::check(&bytes)` returns the findings.
 An **error** is a file that breaks the format or contradicts itself. A **warning** is legal and probably a
 mistake. `--rules` prints the full list with a line on each.
 
+`meter-gap` is an error when the sounding parts agree on a shorter meter and a resting
+part counts longer. All parts reach the longer boundary, yet the excess contains only
+rests or cursor movements and separates the two ends of a tie in the same voice.
+Simple meter disagreements still receive a warning.
+
 Bar lengths are where a naive check goes wrong, so these are not reported:
 
 - a pickup, the last bar, a bar marked `implicit`, and a short bar beside a repeat or double bar
