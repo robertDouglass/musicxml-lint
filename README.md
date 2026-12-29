@@ -64,8 +64,15 @@ Parts that each fill their own time signature and still end the same bar at diff
 together from there on. That is an error (`parts-apart`), unless the bar is marked `non-controlling`, which is
 how MusicXML says that parts are barred differently on purpose.
 
-A part whose notes begin before any time signature is reported once (`time-missing`, a warning): none of its
-bars can be checked for length until one is given. Free time written as `senza-misura` is a time signature.
+A part whose notes or rests begin before any time signature while another part has one is an error
+(`part-without-time`), and so is a part whose notes begin before any clef while another part has one
+(`part-without-clef`): the file says two things about the same bar, and the page shows one staff without its
+signature. Where no part has one, the file only leaves it open, and that is a warning (`time-missing`,
+`clef-missing`). Each is said once in a part. Free time written as `senza-misura` is a time signature. On 40,290
+public scores `part-without-time` was said of 131 and `part-without-clef` of 1, and each of those staves was without one.
+
+Where such a part also lasts another time than the others in most of its bars, it is in another meter than they are, and
+that is said as well (`part-uneven`): with no time signature of its own, its bars cannot be found too long or too short.
 
 One bar written as two, each filled up to the time signature with rests that are not printed
 (`print-object="no"`), is an error (`split-bar-padded`): every `<duration>` adds up, the page shows one bar with a

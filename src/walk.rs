@@ -166,6 +166,10 @@ pub struct Bar {
     pub over: Vec<Over>,
     /// No voice fills the bar and nothing excuses it.
     pub short: bool,
+    /// The first note or rest with a length, where no `<time>` has been read before it. Free time (senza-misura) is one.
+    pub untimed: Option<u32>,
+    /// The first note with a pitch on a staff that has been given no clef.
+    pub unclefed: Option<u32>,
 }
 
 impl Bar {
@@ -261,8 +265,8 @@ struct Walk<'o> {
     sign: String,
     staves: usize,
     staff_told: bool,
-    /// Said once in a part: its notes begin and no `<time>` has been read.
-    time_told: bool,
+    /// The staves that have been given a clef.
+    clefs: HashSet<String>,
     /// Start of the current bar from the start of the part.
     clock: f64,
     notes: usize,
@@ -291,7 +295,7 @@ impl Part {
             sign: String::new(),
             staves: 1,
             staff_told: false,
-            time_told: false,
+            clefs: HashSet::new(),
             clock: 0.0,
             notes: 0,
             ties: BTreeMap::new(),
@@ -378,10 +382,16 @@ impl Walk<'_> {
                 "note" => {
                     let grace = child(el, "grace").is_some();
                     let length = if grace { 0.0 } else { self.duration(el) };
-                    if length > 0.0 && self.meters.is_empty() && !self.time_told {
-                        // free time is a <time> too (senza-misura); with none at all nothing says how long a bar is
-                        self.time_told = true;
-                        self.say(Rule::TimeMissing, self.lines.of(el), None, "the notes begin and no time signature has been given");
+                    if length > 0.0 && self.meters.is_empty() {
+                        let line = self.lines.of(el);
+                        self.now().untimed.get_or_insert(line);
+                    }
+                    // a staff the part does not declare is told as such
+                    let staff = text(el, "staff").unwrap_or("1");
+                    let declared = number(Some(staff)).is_none_or(|n| n as usize <= self.staves);
+                    if child(el, "pitch").is_some() && declared && !self.clefs.contains(staff) {
+                        let line = self.lines.of(el);
+                        self.now().unclefed.get_or_insert(line);
                     }
                     if child(el, "chord").is_some() {
                         let start = match chord_of {
@@ -465,6 +475,9 @@ impl Walk<'_> {
         }
         if let Some(n) = number(text(el, "staves")) {
             self.staves = n as usize;
+        }
+        for clef in children(el, "clef") {
+            self.clefs.insert(clef.attribute("number").unwrap_or("1").to_owned());
         }
         let times: Vec<Node> = children(el, "time").collect();
         if !times.is_empty() {
