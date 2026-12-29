@@ -27,7 +27,7 @@ macro_rules! rules {
 rules! {
     Schema "schema" Error "The document breaks the MusicXML 4.0 schema."
     // time
-    TimeMissing "time-missing" Warning "A part's notes begin before any time signature, so no bar of it can be checked for length."
+    TimeMissing "time-missing" Warning "Notes begin before any time signature in any part, so no bar can be checked for length."
     DivisionsMissing "divisions-missing" Error "A duration appears before any <divisions>, or <divisions> is not positive."
     BackupBeforeStart "backup-before-start" Error "A <backup> goes back past the start of its bar."
     VoiceOverlap "voice-overlap" Error "A note starts before the previous note of its voice has ended."
@@ -47,6 +47,9 @@ rules! {
     PartMissing "part-missing" Error "A part is declared in <part-list> but has no music."
     MeasureCount "measure-count" Error "Parts have different numbers of bars."
     PartsApart "parts-apart" Error "Parts that each fill their own time signature last differently long in the same bar."
+    PartWithoutTime "part-without-time" Error "A part's notes begin with no time signature, and another part has one."
+    PartWithoutClef "part-without-clef" Error "A part's notes begin with no clef, and another part has one."
+    PartUneven "part-uneven" Error "A part with no time signature is in another meter: most of its bars last another time than those of the other parts."
     MeterDisagrees "meter-disagrees" Warning "Parts have time signatures of different length at the same place."
     // things that open and close
     TieUnmatched "tie-unmatched" Warning "A tie starts or stops with no partner of the same pitch."
@@ -59,6 +62,7 @@ rules! {
     // notes
     AccidentalMismatch "accidental-mismatch" Warning "The printed accidental contradicts the sounding <alter>."
     RestTied "rest-tied" Warning "A rest carries a tie."
+    ClefMissing "clef-missing" Warning "Notes begin before any clef in any part."
     StaffUndeclared "staff-undeclared" Warning "A note is on a staff the part does not declare."
 }
 

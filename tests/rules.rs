@@ -4,7 +4,7 @@ use std::io::Write;
 
 use musicxml_lint::{check, Finding};
 
-const ATTR: &str = "<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>";
+const ATTR: &str = "<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>";
 
 fn score(parts: &[&[&str]]) -> String {
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<score-partwise version=\"4.0\"><part-list>");
@@ -102,12 +102,71 @@ fn notes_before_any_time_signature() {
     let f = found(&bare(score(&[&[&n(16, "1"), &late, &n(16, "1")]])));
     assert_eq!(f.iter().map(|f| f.rule.id()).collect::<Vec<_>>(), ["time-missing"], "{f:#?}");
     assert_eq!(f[0].measure.as_deref(), Some("1"));
-    // each part is told for itself: only the first part lost its time signature here
-    let f = found(&bare(score(&[&[&n(16, "1")], &[&n(16, "1")]])));
-    assert_eq!(f.iter().map(|f| (f.rule.id(), f.part.as_deref())).collect::<Vec<_>>(), [("time-missing", Some("P1"))], "{f:#?}");
     // free time is stated, so it is not missing
     let free = bare(score(&[&[&n(16, "1"), &n(8, "1")]])).replacen("</divisions>", "</divisions><time><senza-misura/></time>", 1);
     assert!(found(&free).is_empty(), "{:#?}", found(&free));
+}
+
+const TIME: &str = "<time><beats>4</beats><beat-type>4</beat-type></time>";
+const CLEF: &str = "<clef><sign>G</sign><line>2</line></clef>";
+
+#[track_caller]
+fn told(xml: &str, want: &[(&str, &str, &str)]) {
+    let f = found(xml);
+    let got: Vec<_> = f.iter().map(|f| (f.rule.id(), f.part.as_deref().unwrap_or(""), f.measure.as_deref().unwrap_or(""))).collect();
+    assert_eq!(got, want, "{f:#?}");
+}
+
+#[test]
+fn a_part_with_no_time_signature_beside_one_that_has() {
+    let w = n(16, "1");
+    let two = score(&[&[&w, &w], &[&w, &w]]);
+    told(&two.replacen(TIME, "", 1), &[("part-without-time", "P1", "1")]);
+    // no part has one: the file leaves it open, and nothing contradicts anything
+    told(&two.replace(TIME, ""), &[("time-missing", "P1", "1"), ("time-missing", "P2", "1")]);
+    // rests count too: the staff is printed with no time signature all the same
+    let rest = "<note><rest measure=\"yes\"/><duration>16</duration></note>";
+    let late = time(4, 4) + &w;
+    told(&score(&[&[rest, &late], &[&w, &w]]).replacen(TIME, "", 1), &[("part-without-time", "P1", "1")]);
+    // both begin free and one is given its signature a bar later than the other
+    told(&score(&[&[&w, &w, &late], &[&w, &late, &w]]).replace(&[TIME, CLEF].concat(), CLEF),
+         &[("part-without-time", "P1", "2"), ("time-missing", "P2", "1")]);
+    // free time is a time signature
+    told(&two.replacen(TIME, "<time><senza-misura/></time>", 1), &[]);
+    // a part that has only begun to exist: no note, no rest, nothing to time
+    told(&score(&[&["", &late], &[&w, &w]]).replacen(TIME, "", 1), &[]);
+}
+
+#[test]
+fn a_part_with_no_clef_beside_one_that_has() {
+    let w = n(16, "1");
+    let two = score(&[&[&w, &w], &[&w, &w]]);
+    told(&two.replacen(CLEF, "", 1), &[("part-without-clef", "P1", "1")]);
+    told(&two.replace(CLEF, ""), &[("clef-missing", "P1", "1"), ("clef-missing", "P2", "1")]);
+    // unpitched percussion and rests need none
+    let drum = w.replace("pitch>", "unpitched>").replace("step>", "display-step>").replace("octave>", "display-octave>");
+    told(&score(&[&[&drum, &drum], &[&w, &w]]).replacen(CLEF, "", 1), &[]);
+    // the second staff of a part has a clef of its own to state
+    let low = String::from("<attributes><staves>2</staves></attributes>")
+        + &full("C", 16, "1", "", "<staff>1</staff>") + &back(16) + &full("C", 16, "5", "", "<staff>2</staff>");
+    told(&score(&[&[&low], &[&w]]), &[("part-without-clef", "P1", "1")]);
+}
+
+#[test]
+fn a_part_in_another_meter_than_the_others() {
+    // twelve sixteenths against sixteen, bar after bar, in a part that states no meter
+    let (short, w) = (n(12, "1"), n(16, "1"));
+    let xml = score(&[&[&short, &short, &short, &short], &[&w, &w, &w, &w]]);
+    let f = found(&xml.replacen(TIME, "", 1));
+    assert!(f.iter().any(|f| f.rule.id() == "part-uneven" && f.part.as_deref() == Some("P1")), "{f:#?}");
+    // one that stops early now and then has only left its rests out
+    let f = found(&score(&[&[&w, &short, &w, &w], &[&w, &w, &w, &w]]).replacen(TIME, "", 1));
+    assert!(!f.iter().any(|f| f.rule.id() == "part-uneven"), "{f:#?}");
+    // two groups of thirds rounded in one part only
+    let rounded = "<attributes><divisions>100</divisions></attributes>".to_owned()
+        + &"<note><pitch><step>C</step><octave>4</octave></pitch><duration>33</duration><voice>1</voice><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>".repeat(12);
+    let f = found(&score(&[&[&rounded, &rounded, &rounded], &[&w, &w, &w]]));
+    assert!(!f.iter().any(|f| f.rule.id() == "part-uneven"), "{f:#?}");
 }
 
 #[test]
@@ -152,7 +211,7 @@ fn notes_without_a_voice_are_not_accused_of_overlapping() {
 
 #[test]
 fn one_voice_number_on_two_staves() {
-    let staves = "<attributes><staves>2</staves></attributes>";
+    let staves = "<attributes><staves>2</staves><clef number=\"2\"><sign>F</sign><line>4</line></clef></attributes>";
     let on = |s: u32| full("C", 16, "1", "", &format!("<staff>{s}</staff>"));
     middle(&(String::from(staves) + &on(1) + &back(16) + &on(2)), &["voice-shared-by-staves"]);
     middle(&on(2), &["staff-undeclared"]);

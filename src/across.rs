@@ -29,6 +29,8 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
     if counts.iter().all(|n| *n == usual) {
         padding(parts, usual, out);
     }
+    unsigned(parts, out);
+    uneven(parts, usual, out);
     let mut was = Vec::new();
     for k in 0..counts.iter().copied().max().unwrap_or(0) {
         let here: Vec<&Part> = parts.iter().filter(|p| k < p.bars.len()).collect();
@@ -48,6 +50,62 @@ pub fn check(doc: &Document, parts: &[Part], lines: &Lines, out: &mut Vec<Findin
             was = meters;
         } else if !apart {
             was.clear();
+        }
+    }
+}
+
+/// Notes before any time signature, or before any clef. Where another part has one by then, the part has lost its own;
+/// where no part has, the file leaves it open. Said once in a part.
+fn unsigned(parts: &[Part], out: &mut Vec<Finding>) {
+    type Lacks = fn(&crate::walk::Bar) -> Option<u32>;
+    let kinds: [(Lacks, Rule, Rule, &str); 2] = [
+        (|b| b.untimed, Rule::PartWithoutTime, Rule::TimeMissing, "time signature"),
+        (|b| b.unclefed, Rule::PartWithoutClef, Rule::ClefMissing, "clef"),
+    ];
+    for (lacks, one, all, what) in kinds {
+        // the first bar in which each part is known to have been given its own
+        let given = |p: &Part, k: usize| p.bars.get(k).is_some_and(|b| lacks(b).is_none() && b.sounds);
+        for p in parts {
+            let missing = || p.bars.iter().enumerate().filter_map(|(k, b)| Some((k, lacks(b)?)));
+            let lost = missing().find_map(|(k, line)| {
+                let other = parts.iter().find(|o| !std::ptr::eq(*o, p) && given(o, k))?;
+                Some((k, line, other))
+            });
+            if let Some((k, line, other)) = lost {
+                let said = format!("the notes begin and no {what} has been given; part {} has one", other.id);
+                out.push(p.finding(one, line, k, None, said));
+            } else if let Some((k, line)) = missing().next() {
+                out.push(p.finding(all, line, k, None, format!("the notes begin and no {what} has been given")));
+            }
+        }
+    }
+}
+
+/// A part that has been given no time signature and most of whose bars last another time than the same bars of the
+/// others, which fill theirs: it is in another meter. Now and then a voice stops early and its rests are left out.
+/// A part with a time signature is measured bar by bar (`lengths`, `apart`).
+fn uneven(parts: &[Part], bars: usize, out: &mut Vec<Finding>) {
+    for p in parts {
+        let (mut compared, mut off, mut first) = (0, 0, None);
+        for k in 0..bars.min(p.bars.len()) {
+            let b = &p.bars[k];
+            if !b.sounds || b.untimed.is_none() || b.implicit || b.wound_back { continue }
+            let others: Vec<&crate::walk::Bar> = parts.iter().filter_map(|o| o.bars.get(k))
+                .filter(|o| o.sounds && !o.free && o.length("").is_some_and(|w| (o.lasts() - w).abs() <= o.slack)).collect();
+            let Some(want) = others.first().map(|o| o.lasts()) else { continue };
+            // rounded durations add up in either part
+            let slack = others.iter().map(|o| o.slack).fold(b.slack, f64::max);
+            if others.iter().any(|o| (o.lasts() - want).abs() > slack) { continue }
+            compared += 1;
+            let lasts = b.extent.max(b.reach);
+            if (want - lasts).abs() > slack {
+                off += 1;
+                first.get_or_insert((k, lasts, want));
+            }
+        }
+        if let Some((k, lasts, want)) = first.filter(|_| off >= 2 && 2 * off > compared) {
+            let said = format!("{off} of {compared} bars last another time than in the other parts; here {} beats, there {}", show(lasts), show(want));
+            out.push(p.finding(Rule::PartUneven, p.bars[k].line, k, None, said));
         }
     }
 }
